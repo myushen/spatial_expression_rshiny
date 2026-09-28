@@ -20,29 +20,30 @@
 #
 # CONTROLS  (three cascading selectors)
 #   1. Sample ID   — filters all cells to the chosen tissue section
-#   2. Cell Type   — selects which cell type to highlight in the left plot
-#   3. Gene        — selects which gene drives colouring in both plots
+#   2. Cell Type(s) — one or more cell types to highlight in the left plot
+#   3. Gene        — selects which gene drives colouring in the right plot
 #
 # PLOTS
-#   Left  — Cell-type highlight
-#     · All cells not belonging to the selected cell type are shown in grey.
-#     · Cells of the selected type are plotted on top, coloured by the
-#       expression of the selected gene (viridis colour scale), so you can
-#       simultaneously see where the cell type localises and how much of the
-#       gene it expresses.
+#   Left  — Cell-type map (independent of the selected gene)
+#     · "— All cells —" / empty: every cell is coloured by its annotated cell
+#       type (CELL_COLORS palette), showing where each cell type is located.
+#     · One or more cell types: those cells are shown in their palette colours
+#       on top of all other cells in grey.
 #
 #   Right — Gene expression (all cells)
 #     · Every cell in the sample is coloured by the expression of the selected
-#       gene, giving a tissue-wide view of the
+#       gene (lightgrey → blue → darkred), giving a tissue-wide view of the
 #       gene's spatial distribution.
 #
 # INTERACTIVITY
 #   Both plots are rendered with WebGL (via plotly + toWebGL()) for smooth
 #   performance even with hundreds of thousands of cells. Users can:
 #     • Scroll to zoom in / out
-#     • Click-drag to pan
+#     • Click-drag to pan (box-zoom via the modebar Zoom tool)
 #     • Hover for a tooltip showing cell type and gene expression value
 #     • Double-click to reset to the full tissue view
+#     • Left-panel legend: click a cell type to hide / show it; double-click
+#       to isolate it (double-click again to restore all)
 #
 # USAGE
 #   shiny::runApp("./app.R")
@@ -61,6 +62,60 @@ METADATA_COLS <- c(
 
 # Default RDS path (relative to spatial_app/ which is Shiny's working directory).
 DEFAULT_RDS_PATH <- "data/normalised_cell_gene_expr_df.parquet"
+
+ALL_CELLS <- "\u2014 All cells \u2014"
+
+# Cell types missing from this palette are drawn in UNMAPPED_COLOR
+UNMAPPED_COLOR <- "grey40"
+
+# One hue family per lineage; subtypes within a lineage are shades of that hue
+CELL_COLORS <- c(
+  # === EPITHELIAL / TUMOUR — reds ===
+  "Basal epithelial / tumour cells"            = "#99000D",
+  "Basal-EMT tumour cells"                     = "#CB181D",
+  "Proliferating epithelial / tumour cells"    = "#EF3B2C",
+  "Squamous / transitional epithelial cells"   = "#FC7B6B",
+  "Stem-like tumour cells"                     = "#5C0010",
+  
+  # === T CELLS / NK — blues ===
+  "CD8+ T cells / NK cells"                   = "#1565C0",
+  "Mixed T cell / myeloid niche"              = "#4F9BE8",
+  "TLS-associated niche"                       = "#08306B",
+  "\u03b3\u03b4 T cells"                       = "#90C4F0",
+  
+  # === B CELLS — purples ===
+  "Na\u00efve / GC / regulatory B cells"       = "#4A148C",
+  "Na\u00efve / transitional B cells"          = "#A56CD6",
+  
+  # === PLASMA CELLS — teals / cyans ===
+  "Plasma cells (IgA+)"                        = "#004D40",
+  "Plasma cells (IgG+)"                        = "#00897B",
+  "Plasma cells (IgG/IgA high expressors)"     = "#4DB6AC",
+  "Plasma cells (IgG/IgK)"                     = "#00838F",
+  "Plasma cells (mixed isotype IgA/IgG)"       = "#26C6DA",
+  "Plasma cells (transitional / IgD+IgM+)"    = "#A0E4EC",
+  
+  # === MYELOID / MACROPHAGES — oranges / browns ===
+  "LAMs"                                       = "#A63603",
+  "LAMP3+ migratory DCs"                       = "#FDAE6B",
+  "Macrophages / TAMs"                         = "#E6550D",
+  "Neutrophils / TANs"                         = "#FD8D3C",
+  "TAMs"                                       = "#6B2A00",
+  
+  # === MAST CELLS — magentas ===
+  "Mast cells"                                 = "#AD1457",
+  "Mast cells (activated)"                     = "#F06EAA",
+  
+  # === FIBROBLASTS / STROMAL — greens ===
+  "iCAFs"                                      = "#2E7D32",
+  "Lipid-rich stromal fibroblasts / perivascular cells" = "#9CCC65",
+  "myCAFs"                                     = "#0B3D12",
+  "Smooth muscle cells / myofibroblasts"       = "#5DBB63",
+  
+  # === VASCULAR — yellows / golds ===
+  "Endothelial cells"                          = "#B8860B",
+  "Tumour-associated pericytes"                = "#FFD600"
+)
 
 # ── UI ────────────────────────────────────────────────────────────────────────
 
@@ -142,15 +197,20 @@ ui <- fluidPage(
       p(
         "Users can select a", tags$b("sample"), "to subset the data, then choose a",
         tags$b("cell type"), "and a", tags$b("gene"), "of interest to generate two side-by-side",
-        "spatial maps. The", tags$b("left panel"), "highlights the selected cell type \u2014 with",
-        "those cells coloured according to the expression of the chosen gene \u2014 revealing both",
-        "the spatial localisation of the population and its gene expression pattern. The",
+        "spatial maps. The", tags$b("left panel"), "shows cell types only: with",
+        tags$em("All cells"), "selected, every cell is coloured by its cell type, revealing where",
+        "each population is located across the tissue; selecting one or more cell types highlights",
+        "those populations against all other cells in grey. The",
         tags$b("right panel"), "displays", tags$em("all"), "cells coloured by the same gene\u2019s",
         "expression, providing a tissue-wide view of its spatial distribution across all cell types."
       ),
       p(
         "Both visualisations are fully interactive and support zooming, panning, cropping, and",
-        "high-resolution screenshots."
+        "high-resolution screenshots, enabling smooth exploration even for datasets containing",
+        "large numbers of cells. Scroll to zoom in and out, click-drag to pan, and",
+        "double-click the plot to reset the view. In the left panel legend,", tags$b("click"),
+        "a cell type to hide or show it, and", tags$b("double-click"), "a cell type to show it",
+        "alone (double-click again to restore all cell types)."
       ),
       div(class = "app-authors",
           tags$b("Authors: "),
@@ -213,11 +273,14 @@ ui <- fluidPage(
       fluidRow(
         column(6,
                selectizeInput(
-                 "cell_type", label = "Cell Type",
-                 choices = character(0),
-                 options = list(placeholder = "Search cell type\u2026"),
-                 width   = "100%"
-               )
+                 "cell_type", label = "Cell Type(s)",
+                 choices  = character(0),
+                 multiple = TRUE,
+                 options  = list(placeholder = "Search cell types\u2026", plugins = list("remove_button")),
+                 width    = "100%"
+               ),
+               p(class = "selector-hint",
+                 "Select one or more cell types to highlight; leave empty or choose \u201cAll cells\u201d to colour every cell by type.")
         ),
         column(6,
                selectizeInput(
@@ -279,13 +342,25 @@ server <- function(input, output, session) {
     df <- req(data_raw())
     
     samples    <- sort(unique(df$sample))
-    cell_types <- c("\u2014 All cells \u2014", sort(unique(df$cell_type)))
+    cell_types <- c(ALL_CELLS, sort(unique(df$cell_type)))
     gene_cols  <- setdiff(names(df), c(METADATA_COLS, ".cell"))
     
-    updateSelectizeInput(session, "sample_id", choices = samples,    selected = samples[1],             server = TRUE)
-    updateSelectizeInput(session, "cell_type", choices = cell_types, selected = "\u2014 All cells \u2014", server = TRUE)
-    updateSelectizeInput(session, "gene",      choices = gene_cols,  selected = gene_cols[1],            server = TRUE)
+    updateSelectizeInput(session, "sample_id", choices = samples,    selected = samples[1],   server = TRUE)
+    updateSelectizeInput(session, "cell_type", choices = cell_types, selected = ALL_CELLS)
+    updateSelectizeInput(session, "gene",      choices = gene_cols,  selected = gene_cols[1], server = TRUE)
   })
+  
+  # "All cells" and specific cell types are mutually exclusive: whichever was
+  # added most recently wins
+  prev_cell_type <- reactiveVal(ALL_CELLS)
+  observeEvent(input$cell_type, {
+    sel <- input$cell_type
+    if (ALL_CELLS %in% sel && length(sel) > 1) {
+      sel <- if (ALL_CELLS %in% prev_cell_type()) setdiff(sel, ALL_CELLS) else ALL_CELLS
+      updateSelectizeInput(session, "cell_type", selected = sel)
+    }
+    prev_cell_type(sel)
+  }, ignoreNULL = FALSE)
   
   # Subset to selected sample
   data_sample <- reactive({
@@ -295,26 +370,54 @@ server <- function(input, output, session) {
   })
   
   # ── Cell-type highlight plot ─────────────────────────────────────────────────
-  # "— All cells —": all cells coloured by gene (same as right panel)
-  # specific cell type: that type coloured by gene (viridis), others grey
+  # No selection / "— All cells —": every cell coloured by its cell type
+  # one or more cell types: those types in their palette colours, others grey
   output$cell_type_plot <- renderPlotly({
-    df       <- req(data_sample())
-    ct_sel   <- req(input$cell_type)
-    gene_sel <- req(input$gene)
+    df     <- req(data_sample())
+    ct_sel <- setdiff(input$cell_type, ALL_CELLS)
     
-    validate(
-      need(gene_sel %in% names(df), "Selected gene not found in data."),
-      need(
-        ct_sel != "\u2014 All cells \u2014",
-        "Select a cell type above to generate this plot."
+    plot_theme <- theme_void(base_size = 13) +
+      theme(
+        plot.title   = element_text(size = 11, face = "bold", margin = margin(b = 6)),
+        legend.title = element_text(size = 9),
+        legend.text  = element_text(size = 8)
       )
-    )
     
-    {
-      validate(need(ct_sel %in% df$cell_type, "Selected cell type not present in this sample."))
+    # Legend follows CELL_COLORS order; types missing from the palette go last
+    present      <- unique(as.character(df$cell_type))
+    unmapped     <- sort(setdiff(present, names(CELL_COLORS)))
+    level_order  <- c(intersect(names(CELL_COLORS), present), unmapped)
+    level_colors <- c(CELL_COLORS, setNames(rep(UNMAPPED_COLOR, length(unmapped)), unmapped))
+    df$cell_type <- factor(df$cell_type, levels = level_order)
+    
+    color_scale <- scale_color_manual(values = level_colors, breaks = level_order)
+    
+    if (length(ct_sel) == 0) {
+      p <- ggplot(df, aes(
+        x     = CenterX_global_px,
+        y     = CenterY_global_px,
+        color = cell_type,
+        text  = paste0("Cell type: ", cell_type)
+      )) +
+        geom_point(size = 0.2) +
+        color_scale +
+        scale_y_reverse() +
+        guides(color = guide_legend(override.aes = list(size = 2))) +
+        labs(
+          title = paste0("All cell types  \u2014  ", input$sample_id),
+          color = "Cell type"
+        ) +
+        plot_theme
+    } else {
+      validate(need(
+        any(ct_sel %in% df$cell_type),
+        "None of the selected cell types are present in this sample."
+      ))
       
-      df_other     <- filter(df, cell_type != ct_sel)
-      df_highlight <- filter(df, cell_type == ct_sel) |> arrange(.data[[gene_sel]])
+      df_other     <- filter(df, !cell_type %in% ct_sel)
+      df_highlight <- filter(df, cell_type %in% ct_sel)
+      
+      title <- if (length(ct_sel) == 1) ct_sel else paste0(length(ct_sel), " cell types")
       
       p <- ggplot(df, aes(x = CenterX_global_px, y = CenterY_global_px)) +
         geom_point(
@@ -323,31 +426,28 @@ server <- function(input, output, session) {
           color = "grey85", size = 0.2, alpha = 0.5
         ) +
         geom_point(
-          data = df_highlight,
-          aes(color = .data[[gene_sel]],
-              text  = paste0("Cell type: ", cell_type,
-                             "<br>", gene_sel, ": ", round(.data[[gene_sel]], 3))),
-          size = 0.3
+          data  = df_highlight,
+          aes(color = cell_type, text = paste0("Cell type: ", cell_type)),
+          size  = 0.3
         ) +
-        scale_color_viridis_c(option = "viridis") +
+        color_scale +
         scale_y_reverse() +
-        theme_void(base_size = 13) +
+        guides(color = guide_legend(override.aes = list(size = 2))) +
         labs(
-          title = paste0(ct_sel, "  \u2014  ", input$sample_id),
-          color = gene_sel
+          title = paste0(title, "  \u2014  ", input$sample_id),
+          color = "Cell type"
         ) +
-        theme(
-          plot.title   = element_text(size = 11, face = "bold", margin = margin(b = 6)),
-          legend.title = element_text(size = 9),
-          legend.text  = element_text(size = 8)
-        )
+        plot_theme
     }
     
     ggplotly(p, tooltip = "text") |>
       toWebGL() |>
-      layout(yaxis = list(scaleanchor = "x", scaleratio = 1)) |>
+      layout(
+        dragmode = "pan",
+        yaxis    = list(scaleanchor = "x", scaleratio = 1)
+      ) |>
       config(
-        scrollZoom = TRUE,
+        scrollZoom      = TRUE,
         displayModeBar  = TRUE,
         modeBarButtonsToRemove = c(
           "sendDataToCloud", "select2d", "lasso2d",
@@ -393,10 +493,11 @@ server <- function(input, output, session) {
     ggplotly(p, tooltip = "text") |>
       toWebGL() |>
       layout(
-        yaxis = list(scaleanchor = "x", scaleratio = 1)
+        dragmode = "pan",
+        yaxis    = list(scaleanchor = "x", scaleratio = 1)
       ) |>
       config(
-        scrollZoom = TRUE,
+        scrollZoom      = TRUE,
         displayModeBar  = TRUE,
         modeBarButtonsToRemove = c(
           "sendDataToCloud", "select2d", "lasso2d",
